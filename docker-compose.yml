@@ -1,0 +1,83 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: cliniccare-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: postgres
+    volumes:
+      - cliniccare_postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/init-multiple-dbs.sh:/docker-entrypoint-initdb.d/init-multiple-dbs.sh:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  auth-service:
+    build: ./services/auth-service
+    container_name: cliniccare-auth-service
+    environment:
+      DATABASE_URL: postgresql+psycopg2://postgres:postgres@postgres:5432/auth_db
+      SECRET_KEY: cliniccare-demo-secret-change-me
+      ACCESS_TOKEN_EXPIRE_MINUTES: 1440
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8001:8000"
+
+  doctor-service:
+    build: ./services/doctor-service
+    container_name: cliniccare-doctor-service
+    environment:
+      DATABASE_URL: postgresql+psycopg2://postgres:postgres@postgres:5432/doctor_db
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      - "8002:8000"
+
+  appointment-service:
+    build: ./services/appointment-service
+    container_name: cliniccare-appointment-service
+    environment:
+      DATABASE_URL: postgresql+psycopg2://postgres:postgres@postgres:5432/appointment_db
+      DOCTOR_SERVICE_URL: http://doctor-service:8000
+    depends_on:
+      postgres:
+        condition: service_healthy
+      doctor-service:
+        condition: service_started
+    ports:
+      - "8003:8000"
+
+  api-gateway:
+    build: ./services/api-gateway
+    container_name: cliniccare-api-gateway
+    environment:
+      AUTH_SERVICE_URL: http://auth-service:8000
+      DOCTOR_SERVICE_URL: http://doctor-service:8000
+      APPOINTMENT_SERVICE_URL: http://appointment-service:8000
+    depends_on:
+      - auth-service
+      - doctor-service
+      - appointment-service
+    ports:
+      - "8000:8000"
+
+  frontend:
+    build: ./frontend
+    container_name: cliniccare-frontend
+    environment:
+      VITE_API_BASE_URL: http://localhost:8000
+    depends_on:
+      - api-gateway
+    ports:
+      - "5173:5173"
+
+volumes:
+  cliniccare_postgres_data:
